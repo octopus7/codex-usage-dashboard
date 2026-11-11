@@ -263,6 +263,16 @@ D1에는 `used_percent`만 저장됩니다. `usedPercent`는 0 이상 100 이하
 
 배열 자체를 요청 본문으로 보내도 됩니다.
 
+## 관리자 사용량 추정
+
+```http
+GET /api/usage/interpolation?usageType=week&recordedAt=2026-11-12T02:52:24.000Z
+Cookie: codex_admin_session=...
+Origin: https://현재-대시보드-주소
+```
+
+응답의 `estimatedPercent`는 추정 사용률이며 `method`는 `exact`, `interpolated`, `carried` 중 하나입니다. 안전하게 추정할 수 없으면 값이 `null`입니다. 값이 감소하거나 다음 행의 메모에 `리셋`이 있으면 보간하지 않으며, 요청 시각이 마지막 측정 뒤라면 마지막 값을 그대로 채웁니다.
+
 ## 관리자 수동 추가
 
 ```http

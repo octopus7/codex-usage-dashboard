@@ -257,6 +257,16 @@ The maximum is 100 records.
 
 You may also send the array itself as the request body.
 
+## Administrator Usage Estimate
+
+```http
+GET /api/usage/interpolation?usageType=week&recordedAt=2026-11-12T02:52:24.000Z
+Cookie: codex_admin_session=...
+Origin: https://current-dashboard-address
+```
+
+The response contains `estimatedPercent` and `method`. `method` is `exact`, `interpolated`, or `carried`. A `null` estimate means there is no safe estimate. Interpolation is skipped across decreases and rows whose note contains `리셋`; when the requested time is after the latest measurement, the latest value is carried forward.
+
 ## Administrator Manual Add
 
 ```http

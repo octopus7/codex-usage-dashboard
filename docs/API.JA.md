@@ -257,6 +257,16 @@ D1 には `used_percent` だけが保存されます。`usedPercent` は0以上1
 
 配列自体をリクエスト本文として送ることもできます。
 
+## 管理者向け使用量の推定
+
+```http
+GET /api/usage/interpolation?usageType=week&recordedAt=2026-11-12T02:52:24.000Z
+Cookie: codex_admin_session=...
+Origin: https://現在のダッシュボードアドレス
+```
+
+レスポンスの `estimatedPercent` は推定使用率で、`method` は `exact`、`interpolated`、`carried` のいずれかです。安全に推定できない場合は `null` になります。値が減少する区間や次の行のメモに `リ셋` が含まれる区間では補間せず、指定時刻が最新の測定より後の場合は最新値を引き継ぎます。
+
 ## 管理者による手動追加
 
 ```http

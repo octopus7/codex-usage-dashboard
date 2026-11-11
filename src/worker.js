@@ -3,6 +3,7 @@ import {
   WEEKLY_USAGE_RSS_QUERY,
   buildWeeklyUsageRssDocument
 } from "./rss.js";
+import { estimateUsagePercent } from "./usage-interpolation.js";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -149,6 +150,13 @@ async function routeApi(request, env, url) {
 
   if (request.method === "GET" && url.pathname === "/api/usage/entries") {
     return getUsageEntries(env, url);
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/usage/interpolation") {
+    if (!isSameOriginRequest(request)) return forbiddenOrigin();
+    const session = await requireAdminSession(request, env);
+    if (!session) return adminUnauthorized();
+    return getUsageInterpolation(env, url);
   }
 
   if (request.method === "POST" && url.pathname === "/api/usage") {
@@ -416,6 +424,56 @@ async function getUsageEntries(env, url) {
     totalCount: Number(countResult.results?.[0]?.count || 0),
     offset,
     limit
+  });
+}
+
+async function getUsageInterpolation(env, url) {
+  let usageType;
+  let recordedAt;
+
+  try {
+    usageType = normalizeUsageType(url.searchParams.get("usageType"));
+    const rawRecordedAt = url.searchParams.get("recordedAt");
+    if (!rawRecordedAt) throw new Error("recordedAt 시간이 필요합니다.");
+    recordedAt = parseTimestamp(rawRecordedAt, null);
+  } catch (error) {
+    return jsonResponse(
+      { ok: false, error: "validation_error", message: error.message },
+      400
+    );
+  }
+
+  const [previousResult, nextResult] = await env.DB.batch([
+    env.DB.prepare(`
+      SELECT ${SELECT_COLUMNS}
+      FROM codex_usage
+      WHERE usage_type = ? AND recorded_at <= ?
+      ORDER BY recorded_at DESC, id DESC
+      LIMIT 1
+    `).bind(usageType, recordedAt),
+    env.DB.prepare(`
+      SELECT ${SELECT_COLUMNS}
+      FROM codex_usage
+      WHERE usage_type = ? AND recorded_at >= ?
+      ORDER BY recorded_at ASC, id ASC
+      LIMIT 1
+    `).bind(usageType, recordedAt)
+  ]);
+
+  const previousRow = previousResult.results?.[0];
+  const nextRow = nextResult.results?.[0];
+  const estimate = estimateUsagePercent(
+    previousRow ? normalizeRow(previousRow) : null,
+    nextRow ? normalizeRow(nextRow) : null,
+    recordedAt
+  );
+
+  return jsonResponse({
+    ok: true,
+    usageType,
+    recordedAt,
+    estimatedPercent: estimate?.usedPercent ?? null,
+    method: estimate?.method ?? null
   });
 }
 

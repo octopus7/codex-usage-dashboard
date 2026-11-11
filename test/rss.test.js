@@ -178,3 +178,88 @@ test("usage note updates require an administrator session", async () => {
   assert.equal(response.status, 401);
   assert.equal(result.error, "admin_login_required");
 });
+
+test("authenticated administrators can estimate usage by carrying the latest value forward", async () => {
+  const token = "b".repeat(32);
+  const previous = {
+    id: 11,
+    usageType: "week",
+    recordedAt: 100,
+    usedPercent: 17,
+    source: "collector",
+    externalId: null,
+    note: null,
+    metadataJson: null,
+    createdAt: 100,
+    updatedAt: 100
+  };
+  const env = {
+    DB: {
+      prepare(query) {
+        const statement = {
+          query: query.replace(/\s+/g, " ").trim(),
+          values: [],
+          bind(...values) {
+            this.values = values;
+            return this;
+          },
+          async first() {
+            if (!this.query.includes("FROM admin_sessions")) {
+              throw new Error(`Unexpected first query: ${this.query}`);
+            }
+            return {
+              tokenHash: this.values[0],
+              expiresAt: Math.floor(Date.now() / 1000) + 3600,
+              lastSeenAt: Math.floor(Date.now() / 1000)
+            };
+          }
+        };
+        return statement;
+      },
+      async batch(statements) {
+        assert.equal(statements.length, 2);
+        assert.match(statements[0].query, /recorded_at <= \?/);
+        assert.match(statements[1].query, /recorded_at >= \?/);
+        assert.deepEqual(statements[0].values, ["week", 200]);
+        assert.deepEqual(statements[1].values, ["week", 200]);
+        return [{ results: [previous] }, { results: [] }];
+      }
+    }
+  };
+
+  const response = await worker.fetch(
+    new Request("https://usage.example.com/api/usage/interpolation?usageType=week&recordedAt=200", {
+      headers: {
+        Cookie: `codex_admin_session=${token}`,
+        Origin: "https://usage.example.com"
+      }
+    }),
+    env
+  );
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.estimatedPercent, 17);
+  assert.equal(result.method, "carried");
+});
+
+test("usage interpolation requires an administrator session", async () => {
+  const env = {
+    DB: {
+      prepare() {
+        throw new Error("Unauthenticated interpolation must not query D1");
+      }
+    }
+  };
+
+  const response = await worker.fetch(
+    new Request("https://usage.example.com/api/usage/interpolation?usageType=week&recordedAt=200", {
+      headers: { Origin: "https://usage.example.com" }
+    }),
+    env
+  );
+  const result = await response.json();
+
+  assert.equal(response.status, 401);
+  assert.equal(result.error, "admin_login_required");
+});

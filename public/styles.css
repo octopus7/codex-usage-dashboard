@@ -495,10 +495,9 @@ h2 {
 }
 
 .range-navigation {
-  display: grid;
-  grid-template-columns: 36px 1fr 36px;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
 }
 
 .icon-button {
@@ -513,6 +512,11 @@ h2 {
 .range-title-wrap {
   min-width: 0;
   text-align: center;
+}
+
+.chart-heading .range-title-wrap {
+  width: 100%;
+  text-align: left;
 }
 
 .range-title-wrap strong,
@@ -818,58 +822,15 @@ h2 {
   stroke-width: 1.8;
 }
 
-.chart-info-wrap {
-  position: relative;
-  display: inline-flex;
-  margin-left: 7px;
-  vertical-align: middle;
-}
-
 .chart-applied-range {
-  display: inline-block;
-  margin-left: 7px;
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  padding: 0 4px;
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 700;
-  vertical-align: middle;
-}
-
-.chart-info-button {
-  display: inline-grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  color: var(--accent);
-  background: var(--accent-soft);
-  cursor: help;
-  font-size: 0.74rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.chart-info-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.chart-info-tooltip {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 9px);
-  left: 0;
-  width: min(360px, calc(100vw - 48px));
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 11px;
-  color: var(--text);
-  background: var(--panel-strong);
-  box-shadow: var(--shadow);
   font-size: 0.76rem;
-  font-weight: 500;
-  line-height: 1.5;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .series-legend {
@@ -935,6 +896,16 @@ select {
 
 .dialog-form select {
   width: 100%;
+}
+
+.dialog-form select option {
+  color: #111827;
+  background: #ffffff;
+}
+
+.dialog-form select option:checked {
+  color: #0b1020;
+  background: #93c5fd;
 }
 
 .chart-wrap {

@@ -8,6 +8,10 @@ import {
 } from "./chart-projection.js";
 import { dateChangeGuideTimestamps } from "./chart-grid.js";
 import { resolveResetForecastDays } from "./reset-forecast-state.js";
+import {
+  availableUsageTypes,
+  hasUsageDataInRange
+} from "./dashboard-state.js";
 
 const LANGUAGE_STORAGE_KEY = "codex-dashboard-language";
 const THEME_STORAGE_KEY = "codex-dashboard-theme";
@@ -195,6 +199,7 @@ const elements = {
   chart: document.querySelector("#usage-chart"),
   chartTooltip: document.querySelector("#chart-tooltip"),
   chartEmpty: document.querySelector("#chart-empty"),
+  chartAppliedRange: document.querySelector("#chart-applied-range"),
   chartModeToggle: document.querySelector("#chart-mode-toggle"),
   resetForecastToggle: document.querySelector("#reset-forecast-toggle"),
   resetForecastStepper: document.querySelector("#reset-forecast-stepper"),
@@ -227,7 +232,9 @@ const elements = {
   addDialog: document.querySelector("#add-dialog"),
   addForm: document.querySelector("#add-form"),
   addSubmitButton: document.querySelector("#add-submit-button"),
+  addUsageType: document.querySelector('[name="usageType"]'),
   fieldRecordedAt: document.querySelector("#field-recorded-at"),
+  addUsedPercent: document.querySelector('[name="usedPercent"]'),
   toast: document.querySelector("#toast"),
   deployInfo: document.querySelector("#deploy-info")
 };
@@ -235,57 +242,13 @@ const elements = {
 let toastTimer;
 let swipeStart = null;
 let pinnedNoteMarkerId = null;
+let manualEstimateRequestId = 0;
+let manualEstimateEditVersion = 0;
+let lastAutoEstimatedValue = null;
 
 function applyTheme() {
   document.documentElement.dataset.theme = currentTheme;
   elements.themeSelect.value = currentTheme;
-}
-
-function setupChartInfo() {
-  const description = document.querySelector(".chart-heading p");
-  if (!description) return;
-
-  const wrapper = document.createElement("span");
-  wrapper.className = "chart-info-wrap";
-
-  const button = document.createElement("button");
-  button.className = "chart-info-button";
-  button.type = "button";
-  button.textContent = "i";
-  button.setAttribute("aria-label", "Chart information");
-
-  const tooltip = document.createElement("span");
-  tooltip.className = "chart-info-tooltip";
-  tooltip.role = "tooltip";
-  tooltip.hidden = true;
-
-  const appliedRange = document.createElement("span");
-  appliedRange.id = "chart-applied-range";
-  appliedRange.className = "chart-applied-range";
-  appliedRange.setAttribute("aria-label", t("range"));
-
-  wrapper.append(button, tooltip);
-  const title = description.previousElementSibling;
-  title.append(" ", wrapper, " ", appliedRange);
-  description.remove();
-  elements.chartInfoWrap = wrapper;
-  elements.chartInfoButton = button;
-  elements.chartInfoTooltip = tooltip;
-  elements.chartAppliedRange = appliedRange;
-
-  const setTooltipVisible = (visible) => {
-    tooltip.hidden = !visible;
-  };
-
-  wrapper.addEventListener("pointerenter", () => setTooltipVisible(true));
-  wrapper.addEventListener("pointerleave", () => setTooltipVisible(false));
-  button.addEventListener("focus", () => setTooltipVisible(true));
-  button.addEventListener("blur", () => setTooltipVisible(false));
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    setTooltipVisible(tooltip.hidden);
-  });
-  document.addEventListener("click", () => setTooltipVisible(false));
 }
 
 function applyLanguage() {
@@ -337,11 +300,6 @@ function applyLanguage() {
   setText("#summary-week-detail", t("noData"));
   setText("#change-5h-detail", `0 ${t("refreshes")}`);
   setText("#change-week-detail", `0 ${t("refreshes")}`);
-  const chartTitle = document.querySelector(".chart-heading h2");
-  const chartTitleText = chartTitle && [...chartTitle.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
-  if (chartTitleText) chartTitleText.nodeValue = `${t("chartTitle")} `;
-  if (elements.chartInfoButton) elements.chartInfoButton.setAttribute("aria-label", t("chartDescription"));
-  if (elements.chartInfoTooltip) elements.chartInfoTooltip.textContent = t("chartDescription");
   document.querySelector("#series-legend")?.setAttribute("aria-label", t("series"));
   document.querySelector('[data-series-toggle="5h"]')?.replaceChildren(document.createElement("i"));
   document.querySelector('[data-series-toggle="5h"] i')?.classList.add("series-dot", "series-dot-5h");
@@ -392,7 +350,6 @@ initialize();
 
 async function initialize() {
   applyTheme();
-  setupChartInfo();
   applyLanguage();
   bindEvents();
   updateScaleButtons();
@@ -548,8 +505,22 @@ function bindEvents() {
 
   elements.addButton.addEventListener("click", () => {
     if (!requireAdminSession()) return;
+    elements.addForm.reset();
+    lastAutoEstimatedValue = null;
     elements.fieldRecordedAt.value = toLocalDateTimeInput(new Date());
     elements.addDialog.showModal();
+    updateManualUsageEstimate();
+  });
+
+  elements.addUsageType.addEventListener("change", updateManualUsageEstimate);
+  elements.fieldRecordedAt.addEventListener("change", updateManualUsageEstimate);
+  elements.addUsedPercent.addEventListener("input", () => {
+    manualEstimateEditVersion += 1;
+    lastAutoEstimatedValue = null;
+  });
+  elements.addDialog.addEventListener("close", () => {
+    manualEstimateRequestId += 1;
+    lastAutoEstimatedValue = null;
   });
 
   document.querySelectorAll("[data-close-dialog]").forEach((button) => {
@@ -726,6 +697,7 @@ async function loadUsage({ quiet = false } = {}) {
     state.tableTotalCount = result.totalCount || 0;
     state.tablePage = 0;
     state.tableExpanded = false;
+    updateLegendButtons();
     renderSummary();
     renderChart();
     renderTable();
@@ -1060,7 +1032,12 @@ function renderTypeSummary(usageType, targets) {
 function renderChart() {
   const metric = METRICS[state.metric];
   const range = state.data?.range || calculateRange();
-  const selectedTypes = USAGE_TYPES.filter((usageType) => state.visibleTypes.has(usageType));
+  const availableTypes = new Set(availableUsageTypes(state.data, USAGE_TYPES));
+  const selectedTypes = USAGE_TYPES.filter(
+    (usageType) =>
+      state.visibleTypes.has(usageType) &&
+      (usageType === "week" || availableTypes.has(usageType))
+  );
 
   pinnedNoteMarkerId = null;
   hideChartTooltip();
@@ -1653,6 +1630,60 @@ function renderLoadError(message) {
     `<tr class="empty-row"><td colspan="${state.adminAuthenticated ? 6 : 5}">${escapeHtml(message)}</td></tr>`;
 }
 
+async function updateManualUsageEstimate() {
+  const usageType = elements.addUsageType.value;
+  const localRecordedAt = elements.fieldRecordedAt.value;
+  const recordedAt = new Date(localRecordedAt);
+  if (!USAGE_TYPES.includes(usageType) || Number.isNaN(recordedAt.getTime())) {
+    clearManualUsageEstimate();
+    return;
+  }
+
+  const requestId = ++manualEstimateRequestId;
+  const editVersion = manualEstimateEditVersion;
+  const params = new URLSearchParams({
+    usageType,
+    recordedAt: recordedAt.toISOString()
+  });
+
+  try {
+    const response = await fetch(`/api/usage/interpolation?${params}`, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      cache: "no-store"
+    });
+    const result = await response.json();
+    if (
+      requestId !== manualEstimateRequestId ||
+      editVersion !== manualEstimateEditVersion ||
+      !elements.addDialog.open
+    ) return;
+    if (response.status === 401) {
+      await handleAdminSessionExpired();
+      return;
+    }
+    if (!response.ok) return;
+
+    if (result.estimatedPercent === null || !Number.isFinite(Number(result.estimatedPercent))) {
+      clearManualUsageEstimate();
+      return;
+    }
+
+    const value = String(Number(result.estimatedPercent));
+    elements.addUsedPercent.value = value;
+    lastAutoEstimatedValue = value;
+  } catch {
+    // 자동 추정 실패는 수동 입력을 막지 않는다.
+  }
+}
+
+function clearManualUsageEstimate() {
+  if (lastAutoEstimatedValue !== null && elements.addUsedPercent.value === lastAutoEstimatedValue) {
+    elements.addUsedPercent.value = "0";
+  }
+  lastAutoEstimatedValue = null;
+}
+
 async function submitManualUsage(event) {
   event.preventDefault();
   if (!requireAdminSession()) {
@@ -1687,6 +1718,7 @@ async function submitManualUsage(event) {
 
     elements.addDialog.close();
     elements.addForm.reset();
+    lastAutoEstimatedValue = null;
     showToast(`${SERIES_META[payload.usageType].label} 사용량을 추가했습니다.`);
     await loadUsage();
   } catch (error) {
@@ -1790,24 +1822,26 @@ function updateAppliedRangeLabel() {
 
 function updateLegendButtons() {
   elements.seriesLegend.querySelectorAll("[data-series-toggle]").forEach((button) => {
-    const active = state.visibleTypes.has(button.dataset.seriesToggle);
+    const usageType = button.dataset.seriesToggle;
+    const available = usageType !== "5h" || hasUsageDataInRange(state.data, usageType);
+    const active = available && state.visibleTypes.has(usageType);
+    button.hidden = !available;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
+  const fiveHourAvailable = hasUsageDataInRange(state.data, "5h");
+  elements.fiveHourLatest.hidden = !fiveHourAvailable;
 }
 
 function updateChartModeToggle() {
   if (!elements.chartModeToggle) return;
   const smooth = state.smoothChart;
-  const description = t(smooth ? "chartDescriptionSmooth" : "chartDescription");
   elements.chartModeToggle.classList.toggle("active", smooth);
   elements.chartModeToggle.setAttribute("aria-pressed", String(smooth));
   elements.chartModeToggle.setAttribute("aria-label", t(smooth ? "useStepChart" : "useSmoothChart"));
   elements.chartModeToggle.querySelector(".chart-mode-icon-step").hidden = smooth;
   elements.chartModeToggle.querySelector(".chart-mode-icon-smooth").hidden = !smooth;
   elements.chart.setAttribute("aria-label", t(smooth ? "chartAriaSmooth" : "chartAria"));
-  if (elements.chartInfoButton) elements.chartInfoButton.setAttribute("aria-label", description);
-  if (elements.chartInfoTooltip) elements.chartInfoTooltip.textContent = description;
 }
 
 function updateResetForecastToggle() {
