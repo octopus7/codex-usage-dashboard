@@ -7,6 +7,7 @@ import {
   isTiboResetNote
 } from "./chart-projection.js";
 import { dateChangeGuideTimestamps } from "./chart-grid.js";
+import { CREDIT_END, creditSegments } from "./credit.js";
 import { resolveResetForecastDays } from "./reset-forecast-state.js";
 import {
   availableUsageTypes,
@@ -114,7 +115,8 @@ const USAGE_TYPES = ["5h", "week"];
 
 const SERIES_META = {
   "5h": { label: "5시간", cssSuffix: "5h" },
-  week: { label: "주간", cssSuffix: "week" }
+  week: { label: "주간", cssSuffix: "week" },
+  credit: { label: "크레딧", cssSuffix: "credit" }
 };
 
 const SCALES = {
@@ -285,6 +287,7 @@ function applyLanguage() {
   updateAppliedRangeLabel();
   SERIES_META["5h"].label = t("fiveHour");
   SERIES_META.week.label = t("weekly");
+  SERIES_META.credit.label = { en: "Credits", ko: "크레딧", ja: "クレジット" }[currentLanguage];
   METRICS.percent.label = t("utilization");
   elements.previousButton.setAttribute("aria-label", t("previous"));
   elements.nextButton.setAttribute("aria-label", t("next"));
@@ -362,6 +365,9 @@ async function initialize() {
     checkHealth()
   ]);
   await loadUsage();
+
+  const untilExpiry = CREDIT_END * 1000 - Date.now();
+  if (untilExpiry > 0 && untilExpiry <= 2147483647) window.setTimeout(renderChart, untilExpiry);
 
   window.setInterval(() => {
     if (state.page === 0 && !document.hidden) loadUsage({ quiet: true });
@@ -1041,6 +1047,7 @@ function renderChart() {
 
   pinnedNoteMarkerId = null;
   hideChartTooltip();
+  elements.seriesLegend.querySelector(".credit-legend")?.remove();
 
   if (selectedTypes.length === 0) {
     elements.chart.innerHTML = "";
@@ -1096,7 +1103,23 @@ function renderChart() {
     }));
   }
 
+  const credits = selectedTypes.includes("week")
+    ? creditSegments(rawSeries.week, buildMetricPoints("credit", metric, range), range)
+    : [];
+  for (const segment of credits) {
+    segment.points = segment.points.map((point) => ({
+      ...point, x: xFor(point.timestamp), y: yFor(point.value)
+    }));
+  }
+  if (credits.length) {
+    elements.seriesLegend.querySelector('[data-series-toggle="week"]').insertAdjacentHTML(
+      "beforeend",
+      `<span class="credit-legend"><i class="series-dot dot-credit"></i>${escapeHtml(SERIES_META.credit.label)}</span>`
+    );
+  }
+
   state.chartGeometry = {
+    credits,
     width,
     height,
     padding,
@@ -1213,6 +1236,16 @@ function renderChart() {
           ${markerContent}
         </g>
       `);
+    }
+  }
+
+  for (const { points, end } of credits) {
+    const path = state.smoothChart ? createSmoothResetPath : createStepResetPath;
+    seriesMarkup.push(`<path class="chart-line chart-line-credit" d="${path(points, xFor(end))}"></path>`);
+    if (showEventDots) {
+      for (const point of points.filter((candidate) => !candidate.synthetic)) {
+        seriesMarkup.push(`<circle class="chart-event-dot dot-credit" cx="${point.x}" cy="${point.y}" r="3"></circle>`);
+      }
     }
   }
 
@@ -1427,6 +1460,12 @@ function updateChartTooltip(event) {
     if (point) active.push(point);
   }
 
+  const segment = geometry.credits.find(({ points, end }) =>
+    timestamp >= points[0].timestamp && timestamp < end
+  );
+  const credit = segment && findChartPointAtTimestamp(segment.points, timestamp);
+  if (credit) active.push(credit);
+
   if (active.length === 0) {
     hideChartTooltip();
     return;
@@ -1456,7 +1495,7 @@ function updateChartTooltip(event) {
           <div class="tooltip-series-row">
             <i class="series-dot dot-${meta.cssSuffix}"></i>
             <strong>${escapeHtml(meta.label)}</strong>
-            <span>${escapeHtml(geometry.metric.format(point.value))}</span>
+            <span>${escapeHtml(formatMeasurement(point.row))}</span>
             <small>${escapeHtml(`마지막 갱신 ${formatFullDateTime(point.actualRecordedAt)}`)}</small>
           </div>
         `;
@@ -1558,6 +1597,10 @@ function hideChartTooltip() {
 function renderTable() {
   const allEntries = state.tableEntries || state.data?.entries || [];
   const entries = state.tableExpanded ? allEntries : allEntries.slice(0, 5);
+  const balanceLabel = { en: "Balance", ko: "잔여량", ja: "残高" }[currentLanguage];
+  document.querySelector(".table-panel thead th:nth-child(3)").textContent =
+    entries.some(row => row.usageType === "credit")
+      ? `${t("utilization")} / ${balanceLabel}` : t("utilization");
   const total = state.tableTotalCount || state.data?.totalCount || 0;
   const fiveHourCount = state.data?.counts?.["5h"] || 0;
   const weekCount = state.data?.counts?.week || 0;
@@ -1578,6 +1621,9 @@ function renderTable() {
       ja: `全${formatNumber(total, 0)}件 · 5時間 ${formatNumber(fiveHourCount, 0)}件 · 週間 ${formatNumber(weekCount, 0)}件`
     };
     elements.tableDescription.textContent = tableSummary[currentLanguage];
+    if (state.data?.counts?.credit) {
+      elements.tableDescription.textContent += ` · ${SERIES_META.credit.label} ${formatNumber(state.data.counts.credit, 0)}`;
+    }
   }
 
   if (!entries.length) {
@@ -1588,7 +1634,6 @@ function renderTable() {
 
   elements.tableBody.innerHTML = entries
     .map((row) => {
-      const percent = utilizationPercent(row);
       const meta = SERIES_META[row.usageType] || SERIES_META["5h"];
       const adminCell = state.adminAuthenticated
         ? `<td><div class="admin-row-actions"><button class="note-save-button" type="button" data-save-note-id="${row.id}" disabled>${escapeHtml(t("save"))}</button><button class="delete-button" type="button" data-delete-id="${row.id}" data-usage-type="${escapeHtml(row.usageType)}" data-recorded-at="${row.recordedAt}">${escapeHtml(t("delete"))}</button></div></td>`
@@ -1601,7 +1646,7 @@ function renderTable() {
         <tr>
           <td><span class="type-badge type-badge-${meta.cssSuffix}"><i class="series-dot dot-${meta.cssSuffix}"></i>${escapeHtml(meta.label)}</span></td>
           <td title="${escapeHtml(new Date(row.recordedAt * 1000).toISOString())}">${escapeHtml(formatDateTime(row.recordedAt))}</td>
-          <td>${percent === null ? "-" : `${formatNumber(percent, 1)}%`}</td>
+          <td>${escapeHtml(formatMeasurement(row))}</td>
           <td>${escapeHtml(row.source || "-")}</td>
           ${noteCell}
           ${adminCell}
@@ -1768,6 +1813,7 @@ function updateCachedNote(id, note, updatedAt) {
     state.data?.entries,
     state.data?.series?.["5h"],
     state.data?.series?.week,
+    state.data?.series?.credit,
     Object.values(state.data?.baselines || {})
   ];
   for (const rows of collections) {
@@ -1902,6 +1948,14 @@ function showToast(message, error = false) {
   toastTimer = window.setTimeout(() => {
     elements.toast.hidden = true;
   }, 3600);
+}
+
+function formatMeasurement(row) {
+  if (row.usageType === "credit") {
+    return row.balance == null ? "-" : formatNumber(row.balance, 20);
+  }
+  const percent = utilizationPercent(row);
+  return percent === null ? "-" : METRICS.percent.format(percent);
 }
 
 function utilizationPercent(row) {

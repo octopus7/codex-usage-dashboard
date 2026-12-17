@@ -12,6 +12,7 @@
   --accent-soft: rgba(93, 124, 255, 0.18);
   --series-5h: #7f9cff;
   --series-week: #53d5ad;
+  --series-credit: #ffda28;
   --danger: #ff7887;
   --success: #58d6a7;
   --warning: #ffd272;
@@ -646,6 +647,22 @@ h2 {
 
 .dot-week {
   background: var(--series-week);
+}
+
+.credit-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot-credit,
+.chart-hover-dot-credit {
+  background: var(--series-credit);
+  fill: var(--series-credit);
+}
+
+.chart-line-credit {
+  stroke: var(--series-credit);
 }
 
 .panel {

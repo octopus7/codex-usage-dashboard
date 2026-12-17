@@ -37,8 +37,8 @@ GET /api/health
 {
   "ok": true,
   "service": "codex-usage-dashboard",
-  "schema": "dual-series-password-auth-v1",
-  "usageTypes": ["5h", "week"],
+  "schema": "usage-percent-v3",
+  "usageTypes": ["5h", "week", "credit"],
   "now": 1784340000
 }
 ```
@@ -130,7 +130,7 @@ GET /api/usage?start=1784300400&end=1784386800&bucket=1200
 ```json
 {
   "ok": true,
-  "usageTypes": ["5h", "week"],
+  "usageTypes": ["5h", "week", "credit"],
   "range": {
     "start": 1784300400,
     "end": 1784386800,
@@ -210,7 +210,7 @@ Idempotency-Key: 5h-20260718-120000
 }
 ```
 
-`usageType` は `5h` または `week` です。
+`usageType` は `5h`、`week`、`credit` のいずれかです。
 
 `recordedAt` の形式：
 
@@ -218,15 +218,13 @@ Idempotency-Key: 5h-20260718-120000
 - Unix タイムスタンプ（ミリ秒）
 - ISO 8601 文字列
 
-使用量はパーセントで送信します。
+`5h` と `week` では 0〜100 の `usedPercent` を送信します。`credit` では小数を含む残高 `balance`（0〜62,500）を送信します。D1 に残高と使用率を保存します。2026年12月18日から31日（韓国時間）まで、週間使用率が100%の区間に黄色の線を表示します。
 
 ```json
-{
-  "usedPercent": 42.5
-}
+{"usageType":"credit","balance":56093.8975,"recordedAt":1797521102}
 ```
 
-D1 には `used_percent` だけが保存されます。`usedPercent` は0以上100以下のみ許可されます。上限、元の使用量、入出力トークン、費用は入力として受け付けず、保存もしません。
+`usedPercent = (62500 - balance) * 100 / 62500`
 
 `source + usageType + externalId` の組み合わせは一意です。同じ組み合わせを再送信すると、新しい行を作成せず既存の行を更新します。1件のリクエストで `externalId` がない場合は、代わりに `Idempotency-Key` ヘッダーを使用できます。
 

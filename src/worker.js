@@ -4,6 +4,7 @@ import {
   buildWeeklyUsageRssDocument
 } from "./rss.js";
 import { estimateUsagePercent } from "./usage-interpolation.js";
+import { creditPercent } from "../public/credit.js";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -15,7 +16,7 @@ const RSS_HEADERS = {
   "Cache-Control": "public, max-age=60"
 };
 
-const USAGE_TYPES = ["5h", "week"];
+const USAGE_TYPES = ["5h", "week", "credit"];
 const MAX_BATCH_SIZE = 100;
 const MAX_QUERY_RANGE_SECONDS = 366 * 24 * 60 * 60;
 const MAX_SERIES_POINTS_PER_TYPE = 1200;
@@ -53,6 +54,7 @@ const SELECT_COLUMNS = `
   usage_type AS usageType,
   recorded_at AS recordedAt,
   used_percent AS usedPercent,
+  balance,
   source,
   external_id AS externalId,
   note,
@@ -66,6 +68,7 @@ const OUTER_COLUMNS = `
   usageType,
   recordedAt,
   usedPercent,
+  balance,
   source,
   externalId,
   note,
@@ -119,7 +122,7 @@ async function routeApi(request, env, url) {
     return jsonResponse({
       ok: true,
       service: "codex-usage-dashboard",
-      schema: "dual-series-percent-only-v2",
+      schema: "usage-percent-v3",
       usageTypes: USAGE_TYPES,
       now: Math.floor(Date.now() / 1000)
     });
@@ -295,6 +298,7 @@ async function getUsage(env, url) {
              OR bucketFirstRank = 1
              OR firstRank = 1
              OR lastRank = 1
+             OR (usageType = 'week' AND progressValue = 100 AND previousProgress < 100)
              OR (previousProgress IS NOT NULL AND progressValue < previousProgress)
              OR (nextProgress IS NOT NULL AND nextProgress < progressValue)
           ORDER BY recordedAt ASC, id ASC
@@ -532,12 +536,13 @@ async function insertUsage(request, env, manual) {
   const sql = `
     INSERT INTO codex_usage (
       usage_type, recorded_at, used_percent, source, external_id, note,
-      metadata_json, created_at, updated_at
+      metadata_json, created_at, updated_at, balance
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(usage_type, source, external_id) DO UPDATE SET
       recorded_at = excluded.recorded_at,
       used_percent = excluded.used_percent,
+      balance = excluded.balance,
       note = excluded.note,
       metadata_json = excluded.metadata_json,
       updated_at = excluded.updated_at
@@ -553,7 +558,8 @@ async function insertUsage(request, env, manual) {
       item.note,
       item.metadataJson,
       now,
-      now
+      now,
+      item.balance
     )
   );
 
@@ -565,7 +571,7 @@ async function insertUsage(request, env, manual) {
       accepted: normalized.length,
       acceptedByType: normalized.reduce(
         (totals, item) => ({ ...totals, [item.usageType]: totals[item.usageType] + 1 }),
-        { "5h": 0, week: 0 }
+        { "5h": 0, week: 0, credit: 0 }
       ),
       ids: results
         .map((result) => result.meta?.last_row_id)
@@ -672,7 +678,10 @@ function normalizeInput(input, options) {
   const usageType = normalizeUsageType(input.usageType ?? input.usage_type);
   const recordedAt = parseTimestamp(input.recordedAt ?? input.recorded_at, options.now);
 
-  const rawUsedPercent = input.usedPercent ?? input.used_percent;
+  const rawUsedPercent = usageType === "credit"
+    ? creditPercent(input.balance)
+    : input.usedPercent ?? input.used_percent;
+  const balance = usageType === "credit" ? Number(input.balance) : null;
   if (rawUsedPercent === undefined || rawUsedPercent === null || rawUsedPercent === "") {
     throw new Error("usedPercent가 필요합니다.");
   }
@@ -694,7 +703,7 @@ function normalizeInput(input, options) {
   const metadataJson = serializeMetadata(input.metadata);
   if (!source) throw new Error("source 값이 비어 있습니다.");
 
-  return { usageType, recordedAt, usedPercent, source, externalId, note, metadataJson };
+  return { usageType, recordedAt, usedPercent, balance, source, externalId, note, metadataJson };
 }
 
 function normalizeUsageType(value) {
@@ -702,7 +711,7 @@ function normalizeUsageType(value) {
   if (normalized === "weekly") return "week";
   if (normalized === "5-hour" || normalized === "5hour") return "5h";
   if (!USAGE_TYPES.includes(normalized)) {
-    throw new Error('usageType은 "5h" 또는 "week"여야 합니다.');
+    throw new Error('usageType은 "5h", "week" 또는 "credit"이어야 합니다.');
   }
   return normalized;
 }

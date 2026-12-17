@@ -37,8 +37,8 @@ GET /api/health
 {
   "ok": true,
   "service": "codex-usage-dashboard",
-  "schema": "dual-series-password-auth-v1",
-  "usageTypes": ["5h", "week"],
+  "schema": "usage-percent-v3",
+  "usageTypes": ["5h", "week", "credit"],
   "now": 1784340000
 }
 ```
@@ -130,7 +130,7 @@ Example response:
 ```json
 {
   "ok": true,
-  "usageTypes": ["5h", "week"],
+  "usageTypes": ["5h", "week", "credit"],
   "range": {
     "start": 1784300400,
     "end": 1784386800,
@@ -210,7 +210,7 @@ Idempotency-Key: 5h-20260718-120000
 }
 ```
 
-`usageType` is either `5h` or `week`.
+`usageType` accepts `5h`, `week`, or `credit`.
 
 Accepted `recordedAt` formats:
 
@@ -218,15 +218,13 @@ Accepted `recordedAt` formats:
 - Unix timestamp in milliseconds
 - ISO 8601 string
 
-Send usage as a percentage:
+For `5h` and `week`, send `usedPercent` from 0 to 100. For `credit`, send the remaining decimal `balance` from 0 to 62,500. D1 stores both the balance and the calculated percentage. The yellow line appears only during December 18–31, 2026 (KST) where weekly usage is 100%.
 
 ```json
-{
-  "usedPercent": 42.5
-}
+{"usageType":"credit","balance":56093.8975,"recordedAt":1797521102}
 ```
 
-Only `used_percent` is stored in D1. `usedPercent` must be between 0 and 100, inclusive. Limits, raw usage, input/output tokens, and costs are neither accepted nor stored.
+`usedPercent = (62500 - balance) * 100 / 62500`
 
 The combination of `source + usageType + externalId` is unique. Sending the same combination again updates the existing row instead of creating a new one. If a single-record request has no `externalId`, the `Idempotency-Key` header can be used instead.
 

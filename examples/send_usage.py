@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""외부 수집기에서 5h 또는 week 사용량을 독립 전송하는 표준 라이브러리 예제."""
+"""외부 수집기에서 사용률 또는 크레딧 잔여량을 전송하는 예제."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import urllib.request
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Codex 사용량 전송")
-    parser.add_argument("usage_type", choices=("5h", "week"), help="독립 시계열 종류")
-    parser.add_argument("used_percent", type=float, help="사용률(%)")
+    parser.add_argument("usage_type", choices=("5h", "week", "credit"), help="독립 시계열 종류")
+    parser.add_argument("value", type=float, help="사용률(%) 또는 credit 잔여량(0~62500)")
     parser.add_argument(
         "--recorded-at",
         type=int,
@@ -41,7 +41,7 @@ def main() -> int:
     payload = {
         "usageType": args.usage_type,
         "recordedAt": recorded_at,
-        "usedPercent": args.used_percent,
+        ("balance" if args.usage_type == "credit" else "usedPercent"): args.value,
         "source": args.source,
         "externalId": external_id,
         "note": args.note,

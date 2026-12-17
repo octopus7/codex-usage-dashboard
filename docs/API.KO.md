@@ -40,8 +40,8 @@ GET /api/health
 {
   "ok": true,
   "service": "codex-usage-dashboard",
-  "schema": "dual-series-password-auth-v1",
-  "usageTypes": ["5h", "week"],
+  "schema": "usage-percent-v3",
+  "usageTypes": ["5h", "week", "credit"],
   "now": 1784340000
 }
 ```
@@ -133,7 +133,7 @@ GET /api/usage?start=1784300400&end=1784386800&bucket=1200
 ```json
 {
   "ok": true,
-  "usageTypes": ["5h", "week"],
+  "usageTypes": ["5h", "week", "credit"],
   "range": {
     "start": 1784300400,
     "end": 1784386800,
@@ -216,7 +216,7 @@ Idempotency-Key: 5h-20260718-120000
 }
 ```
 
-`usageType`은 `5h` 또는 `week`입니다.
+`usageType`은 `5h`, `week`, `credit` 중 하나입니다.
 
 `recordedAt` 형식:
 
@@ -224,15 +224,13 @@ Idempotency-Key: 5h-20260718-120000
 - Unix timestamp 밀리초
 - ISO 8601 문자열
 
-사용량은 퍼센트로 전송합니다.
+`5h`와 `week`는 0~100 사이의 `usedPercent`를 보냅니다. `credit`은 소수점 잔여량 `balance`(0~62,500)를 보냅니다. D1에 잔여량 원본과 사용률을 함께 저장합니다. 2026년 12월 18~31일(한국 시간)에만 주간 사용률이 100%인 구간에 노란색으로 표시합니다.
 
 ```json
-{
-  "usedPercent": 42.5
-}
+{"usageType":"credit","balance":56093.8975,"recordedAt":1797521102}
 ```
 
-D1에는 `used_percent`만 저장됩니다. `usedPercent`는 0 이상 100 이하만 허용하며, 한도·원본 사용량·입력/출력 토큰·비용은 저장하거나 입력받지 않습니다.
+`usedPercent = (62500 - balance) * 100 / 62500`
 
 `source + usageType + externalId` 조합은 유일합니다. 같은 조합을 다시 보내면 새 행을 만들지 않고 기존 행을 갱신합니다. 단건 요청에서 `externalId`가 없으면 `Idempotency-Key` 헤더를 대신 사용할 수 있습니다.
 
